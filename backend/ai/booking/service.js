@@ -19,7 +19,7 @@ function matchesPreference(slot, preference) {
 }
 
 function getBookingStatus() {
-  const canDraft = getAiConfig().hasApiKey && mongoose.connection.readyState === 1;
+  const canDraft = getAiConfig().isReadyToCallAi && mongoose.connection.readyState === 1;
   return { canDraft, message: canDraft
     ? "Mô tả dịch vụ và ngày giờ bạn muốn đến. Bạn sẽ kiểm tra và xác nhận ở bước tiếp theo."
     : "Chưa thể hỗ trợ điền lịch bằng AI. Bạn vẫn có thể đặt lịch bằng form." };
@@ -95,7 +95,8 @@ async function createBookingDraft(body, student, options = {}) {
   if (!student?._id || student.role !== "student" || student.isActive === false) {
     throw new AiError("AI_AUTH_REQUIRED", "Cần đăng nhập bằng tài khoản sinh viên đang hoạt động.", 403);
   }
-  if (!getAiConfig().hasApiKey) throw new AiError("AI_NOT_CONFIGURED", "Chưa cấu hình AI. Bạn vẫn có thể mở form đặt lịch.", 503);
+  const config = getAiConfig();
+  if (!config.isReadyToCallAi) throw new AiError("AI_NOT_CONFIGURED", "Chưa cấu hình AI. Bạn vẫn có thể mở form đặt lịch.", 503);
   const startedAt = Date.now();
   for (const [id, state] of users) if (!state.busy && startedAt - state.startedAt >= 60000) users.delete(id);
   const id = String(student._id);
@@ -103,7 +104,7 @@ async function createBookingDraft(body, student, options = {}) {
   if (state.busy || state.count >= 10) throw new AiError("AI_RATE_LIMIT", "Hãy chờ yêu cầu hiện tại hoàn tất hoặc thử lại sau một phút.", 429);
   state.busy = true; state.count++; users.set(id, state);
   const metrics = { event: "ai_booking_draft", requestId: usage.requestId() || randomUUID(), promptVersion: prompt.version,
-    model: getAiConfig().chatModel, toolsCalled: [] };
+    model: config.bookingModel, toolsCalled: [] };
   try {
     const departments = await (options.loadCatalog || (() => Department.find({ isActive: true, isArchived: { $ne: true }, bookingEnabled: { $ne: false } })
       .select("name vietnameseName description services workingHours bookingWeekdays bookingExcludedDates").lean()))();

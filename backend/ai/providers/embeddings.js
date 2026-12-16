@@ -1,11 +1,39 @@
 const { getAiConfig } = require("../config");
 const telemetry = require("../usage/recorder");
+const liteClient = require("./liteClient");
 
 const DIMENSIONS = 3072;
 
 // Keep document and query embeddings in the same model/vector space.
 async function embedTexts(texts, taskType, { fetchImpl = fetch, signal } = {}) {
   const config = getAiConfig();
+  if (config.effectiveMode === "lite") {
+    if (!texts.length || texts.length > 20 || texts.some(text => typeof text !== "string" || !text.trim())) {
+      throw new Error("Embedding requires 1-20 nonempty text passages.");
+    }
+    const call = telemetry.beginCall(taskType === "RETRIEVAL_DOCUMENT" ? "embedding_document" : "embedding_query", config.embeddingModel);
+    let failure, httpStatus;
+    try {
+      const vectors = await liteClient.embedLite(texts, { fetchImpl, signal });
+      httpStatus = 200;
+      call.usage({}, {
+        embedding: true,
+        estimatedInput: texts.reduce((sum, text) => sum + Math.ceil([...text].length / 4), 0),
+      });
+      if (!Array.isArray(vectors) || vectors.length !== texts.length || vectors.some(vector =>
+        !Array.isArray(vector) || vector.length !== config.embeddingDimensions || vector.some(value => !Number.isFinite(value)))) {
+        throw new Error("AI Lite returned invalid or incomplete embedding vectors; nothing will be published.");
+      }
+      return vectors;
+    } catch (error) {
+      failure = error;
+      httpStatus = error.providerStatus;
+      throw error;
+    } finally {
+      call.finish(failure, httpStatus);
+    }
+  }
+
   const key = process.env.GEMINI_API_KEY?.trim();
   const model = config.embeddingModel.replace(/^models\//, "");
   if (!key) throw new Error("Missing GEMINI_API_KEY in backend/.env.");

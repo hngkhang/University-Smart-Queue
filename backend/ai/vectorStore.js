@@ -3,8 +3,8 @@ const path = require("node:path");
 const { ChromaClient } = require("chromadb");
 const { AiError } = require("./errors");
 const { getAiConfig } = require("./config");
-const { DIMENSIONS } = require("./providers/embeddings");
 const provider = require("./providers/geminiClient");
+const liteClient = require("./providers/liteClient");
 const lockFile = path.join(__dirname, "../data/.ai-ingest.lock");
 
 async function assertNotIndexing() {
@@ -17,10 +17,12 @@ async function openCollection() {
   const config = getAiConfig();
   await assertNotIndexing();
   try {
-    const client = new ChromaClient({ ...config.chroma, fetchOptions: { signal: AbortSignal.timeout(8000) } });
-    const collection = await client.getCollection({ name: config.collection, embeddingFunction: null });
+    const collection = config.vectorStore.driver === "ai-lite"
+      ? await liteClient.getCollection(config.collection)
+      : await new ChromaClient({ ...config.chroma, fetchOptions: { signal: AbortSignal.timeout(config.vectorStore.timeoutMs) } })
+          .getCollection({ name: config.collection, embeddingFunction: null });
     if (collection.metadata?.embeddingModel !== config.embeddingModel.replace(/^models\//, "") ||
-      collection.metadata?.embeddingDimensions !== DIMENSIONS) {
+      collection.metadata?.embeddingDimensions !== config.embeddingDimensions) {
       throw new AiError("AI_INDEX_MISMATCH", "Cấu hình embedding chưa khớp kho tài liệu. Vui lòng liên hệ người quản trị.");
     }
     return collection;

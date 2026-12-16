@@ -10,10 +10,17 @@ const usage = require("./usage/recorder");
 
 async function getStatus() {
   try {
-    if (!getAiConfig().hasApiKey) throw new AiError("AI_NOT_CONFIGURED", "Trợ lý chưa được cấu hình kết nối AI.");
+    const config = getAiConfig();
+    if (!config.isReadyToCallAi) throw new AiError("AI_NOT_CONFIGURED", "Trợ lý chưa được cấu hình kết nối AI.");
     await checkKnowledge();
     // Does not spend Gemini quota on every widget open. Provider errors are reported on chat.
-    return { state: "ready", canChat: true, message: "Bạn có thể hỏi về dịch vụ, đặt lịch và hàng đợi. Câu trả lời dựa trên tài liệu hướng dẫn." };
+    return {
+      state: "ready",
+      canChat: true,
+      message: config.effectiveMode === "lite"
+        ? "Trợ lý AI Lite đang sẵn sàng. Bạn có thể hỏi về dịch vụ, đặt lịch và hàng đợi dựa trên tài liệu hướng dẫn."
+        : "Bạn có thể hỏi về dịch vụ, đặt lịch và hàng đợi. Câu trả lời dựa trên tài liệu hướng dẫn.",
+    };
   } catch (error) {
     return { state: "setup_required", canChat: false,
       message: error instanceof AiError ? error.message : "Trợ lý tạm thời chưa sẵn sàng. Vui lòng thử lại sau." };

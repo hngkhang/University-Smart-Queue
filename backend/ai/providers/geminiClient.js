@@ -2,6 +2,7 @@ const { AiError } = require("../errors");
 const { getAiConfig } = require("../config");
 
 const { embedTexts } = require("./embeddings");
+const liteClient = require("./liteClient");
 const telemetry = require("../usage/recorder");
 const refused = reason => ["SAFETY", "RECITATION", "BLOCKLIST", "PROHIBITED_CONTENT", "SPII"].includes(reason);
 const refusal = () => new AiError("AI_SAFETY_REFUSAL", "Trợ lý không thể xử lý yêu cầu này theo chính sách an toàn. Vui lòng hỏi về dịch vụ của ứng dụng.", 422);
@@ -27,6 +28,27 @@ async function embedQuery(question, options = {}) {
 
 async function generateStructured({ system, input, schema, jsonSchema = false }, { fetchImpl = fetch, signal } = {}) {
   const config = getAiConfig();
+  if (config.effectiveMode === "lite") {
+    const model = config.bookingModel;
+    const call = telemetry.beginCall("generation", model);
+    let failure, httpStatus;
+    try {
+      const data = await liteClient.extractBookingLite({
+        message: input?.message,
+        catalog: input?.catalog,
+        referenceDate: input?.referenceDate,
+      }, { fetchImpl, signal });
+      httpStatus = 200;
+      call.usage({ promptTokenCount: 0, candidatesTokenCount: 0, totalTokenCount: 0 });
+      return { data, usage: {} };
+    } catch (error) {
+      failure = error;
+      httpStatus = error.providerStatus;
+      throw providerError(error);
+    } finally {
+      call.finish(failure, httpStatus);
+    }
+  }
   const key = process.env.GEMINI_API_KEY?.trim();
   if (!key) throw new AiError("AI_NOT_CONFIGURED", "Trợ lý chưa được cấu hình kết nối AI.");
   const model = config.chatModel.replace(/^models\//, "");
@@ -70,6 +92,26 @@ async function generateStructured({ system, input, schema, jsonSchema = false },
 }
 
 async function generateText({ system, question, context }, options) {
+  const config = getAiConfig();
+  if (config.effectiveMode === "lite") {
+    const call = telemetry.beginCall("generation", config.chatModel);
+    let failure, httpStatus;
+    try {
+      const result = await liteClient.answerLite({ question, context }, options);
+      httpStatus = 200;
+      call.usage({ promptTokenCount: 0, candidatesTokenCount: 0, totalTokenCount: 0 });
+      if (!result || typeof result.supported !== "boolean" || typeof result.answer !== "string" || result.answer.length > 12000 || !Array.isArray(result.sourceIds)) {
+        throw new AiError("AI_INVALID_ANSWER", "Trợ lý chưa tạo được câu trả lời hợp lệ. Vui lòng thử lại.", 502);
+      }
+      return { ...result, usage: {} };
+    } catch (error) {
+      failure = error;
+      httpStatus = error.providerStatus;
+      throw providerError(error);
+    } finally {
+      call.finish(failure, httpStatus);
+    }
+  }
   const { data: result, usage } = await generateStructured({ system,
     input: { question, referencePassages: context },
     schema: {
@@ -131,6 +173,32 @@ function partialAnswer(raw) {
 
 async function* generateTextStream({ system, question, context }, { fetchImpl = fetch, signal } = {}) {
   const config = getAiConfig();
+  if (config.effectiveMode === "lite") {
+    const timeout = AbortSignal.timeout(config.timeoutMs);
+    const combinedSignal = signal ? AbortSignal.any([signal, timeout]) : timeout;
+    const call = telemetry.beginCall("generation", config.chatModel);
+    let failure, httpStatus, completed = false;
+    try {
+      const result = await liteClient.answerLite({ question, context }, { fetchImpl, signal: combinedSignal });
+      httpStatus = 200;
+      call.usage({ promptTokenCount: 0, candidatesTokenCount: 0, totalTokenCount: 0 });
+      if (!result || typeof result.supported !== "boolean" || typeof result.answer !== "string" || result.answer.length > 12000 || !Array.isArray(result.sourceIds)) {
+        throw new AiError("AI_INVALID_ANSWER", "Trợ lý chưa tạo được câu trả lời hợp lệ. Vui lòng thử lại.", 502);
+      }
+      if (result.supported && result.answer) {
+        yield { type: "partial", answer: result.answer };
+      }
+      completed = true;
+      yield { type: "done", result: { ...result, usage: {} } };
+      return;
+    } catch (error) {
+      failure = error;
+      httpStatus = error.providerStatus;
+      throw providerError(error);
+    } finally {
+      call.finish(failure || (!completed ? { code: "AI_STREAM_INCOMPLETE" } : null), httpStatus);
+    }
+  }
   const key = process.env.GEMINI_API_KEY?.trim();
   if (!key) throw new AiError("AI_NOT_CONFIGURED", "Trợ lý chưa được cấu hình kết nối AI.");
   const model = config.chatModel.replace(/^models\//, "");
