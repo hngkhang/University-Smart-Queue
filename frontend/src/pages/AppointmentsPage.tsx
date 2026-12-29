@@ -376,8 +376,10 @@ export default function AppointmentsPage() {
                       Cancel this appointment?
                     </p>
                     <p className="mt-1 text-sm text-amber-800">
-                      Your reserved time will become available to other
-                      students.
+                      Your reserved time will become available to other students.
+                      {item.queueReference
+                        ? ` Your queue ticket ${item.queueReference} was already issued for this appointment and will be cancelled too.`
+                        : ""}
                     </p>
                     <div className="mt-3 flex gap-3">
                       <button

@@ -1072,6 +1072,13 @@ function Workspace({ user, preview }: { user: SessionUser; preview: boolean }) {
         <Dialog title={`Cancel ${confirmCancel.reference}?`} onClose={() => setConfirmCancel(null)}>
           <div className="sw-dialog-body">
             <p>This ticket will leave the queue and be saved as cancelled in the student's history.</p>
+            {confirmCancel.appointmentReference && (
+              <p className="sw-dialog-warning">
+                This ticket came from a booked appointment
+                {confirmCancel.appointmentStartsAt ? ` at ${clockTime(confirmCancel.appointmentStartsAt)}` : ""}.
+                Cancelling it also cancels that appointment and releases the reserved time slot.
+              </p>
+            )}
             <div className="sw-dialog-actions">
               <button className="sw-button secondary" onClick={() => setConfirmCancel(null)}>Keep ticket</button>
               <button className="sw-button destructive" disabled={actionsDisabled} onClick={() => { void live.act("cancel", confirmCancel.id); setConfirmCancel(null); }}>Cancel ticket</button>
