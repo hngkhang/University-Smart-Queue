@@ -112,9 +112,16 @@ router.patch("/tickets/:id/:action", async (req, res) => {
     ...(req.params.action === "recall" ? {} : { $push: { statusHistory: { status: transition.status, at: now, actor: req.user._id } } }),
   }, { returnDocument: "after" }).lean();
   if (!ticket) return res.status(409).json({ message: "This visit changed or belongs to another staff member. Refresh your queue." });
-  if (ticket.appointment && req.params.action === "cancel") {
-    await Appointment.updateOne({ _id: ticket.appointment, status: "confirmed" },
-      { $set: { status: "cancelled", cancelledAt: now } });
+  // A no-show ends the booking just like a cancellation: leaving it confirmed would
+  // keep its reserved minutes locked by the unique index in models/Appointment.js.
+  if (ticket.appointment && ["cancel", "no_show"].includes(req.params.action)) {
+    await Appointment.updateOne({ _id: ticket.appointment, status: "confirmed" }, {
+      $set: {
+        status: "cancelled",
+        cancelledAt: now,
+        ...(req.params.action === "no_show" ? { cancellationReason: "no_show" } : {}),
+      },
+    });
   }
   publishQueueUpdate();
   res.json({ message: req.params.action === "recall" ? "Student called again." : "Visit status updated." });

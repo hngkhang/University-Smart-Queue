@@ -258,10 +258,13 @@ export default function AppointmentsPage() {
               no_show: "No-show", completed: "Completed", called: "Called",
               serving: "In service", waiting: "In queue",
             };
-            const status = item.status === "cancelled" ? "Cancelled"
-              : item.serviceStatus ? serviceLabels[item.serviceStatus] || "Past"
-                : new Date(item.endsAt).getTime() <= now ? "Past"
-                  : future ? "Confirmed" : "Scheduled now";
+            // A missed visit closes the appointment too, so check the reason before
+            // the plain "cancelled" case or the badge would read "Cancelled" instead.
+            const status = item.cancellationReason === "no_show" ? "No-show"
+              : item.status === "cancelled" ? "Cancelled"
+                : item.serviceStatus ? serviceLabels[item.serviceStatus] || "Past"
+                  : new Date(item.endsAt).getTime() <= now ? "Past"
+                    : future ? "Confirmed" : "Scheduled now";
             return (
               <article
                 key={item._id}
