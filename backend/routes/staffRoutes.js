@@ -35,6 +35,7 @@ const visit = (ticket) => ({
   name: ticket.student?.fullName || "Student unavailable",
   studentId: ticket.student?.studentID || "—",
   services: ticket.services.map((service) => ({ name: service.name, duration: service.estimatedDuration })),
+  checkedServices: Array.isArray(ticket.checkedServices) ? ticket.checkedServices : [],
   notes: ticket.notes,
   joinedAt: new Date(ticket.createdAt).getTime(),
   status: ticket.status,
@@ -87,6 +88,46 @@ router.post("/queue/call", async (req, res) => {
   if (!ticket) return res.status(409).json({ message: "No students are waiting. Refresh your queue." });
   publishQueueUpdate();
   res.json({ message: `Q-${String(ticket.number).padStart(3, "0")} has been called.` });
+});
+
+router.patch("/tickets/:id/checklist", async (req, res) => {
+  const checkedServices = req.body?.checkedServices;
+  if (
+    !mongoose.isObjectIdOrHexString(req.params.id) ||
+    !Array.isArray(checkedServices) ||
+    checkedServices.some((name) => typeof name !== "string")
+  ) {
+    return res.status(400).json({ message: "Invalid checklist update." });
+  }
+  const unique = [...new Set(checkedServices)];
+  const existing = await Ticket.findOne({
+    _id: req.params.id,
+    department: req.department._id,
+    assignedStaff: req.user._id,
+    status: "serving",
+  }).select("services").lean();
+  if (!existing) {
+    return res.status(409).json({ message: "This visit changed or belongs to another staff member. Refresh your queue." });
+  }
+  const allowed = new Set((existing.services || []).map((service) => service.name));
+  if (unique.some((name) => !allowed.has(name))) {
+    return res.status(400).json({ message: "Checklist items must belong to this visit's requested services." });
+  }
+  const ticket = await Ticket.findOneAndUpdate(
+    {
+      _id: req.params.id,
+      department: req.department._id,
+      assignedStaff: req.user._id,
+      status: "serving",
+    },
+    { $set: { checkedServices: unique } },
+    { returnDocument: "after" },
+  ).lean();
+  if (!ticket) {
+    return res.status(409).json({ message: "This visit changed or belongs to another staff member. Refresh your queue." });
+  }
+  publishQueueUpdate();
+  res.json({ checkedServices: ticket.checkedServices || [] });
 });
 
 const transitions = {

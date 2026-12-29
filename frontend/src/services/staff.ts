@@ -29,3 +29,8 @@ export const updateStaffQueue = (action: StaffAction, id?: string, paused?: bool
   if (action === "pause") return request("/queue/pause", { method: "PATCH", body: JSON.stringify({ paused }) });
   return request(`/tickets/${encodeURIComponent(id || "")}/${action}`, { method: "PATCH" });
 };
+export const updateTicketChecklist = (id: string, checkedServices: string[]) =>
+  request<{ checkedServices: string[] }>(`/tickets/${encodeURIComponent(id)}/checklist`, {
+    method: "PATCH",
+    body: JSON.stringify({ checkedServices }),
+  });
