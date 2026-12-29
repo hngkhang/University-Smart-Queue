@@ -23,6 +23,7 @@ import { ticketStatusLabels as labels } from "../services/queue";
 import { appointmentTime } from "../services/appointments";
 import { subscribeQueueUpdates } from "../services/queueRealtime";
 import type { RealtimeStatus } from "../services/queueRealtime";
+import { getTicketStatusBanner } from "../services/ticketBanner";
 
 const dateLabel = (value: string) =>
   new Intl.DateTimeFormat("en-GB", {
@@ -172,6 +173,7 @@ export default function MyQueuePage() {
     );
 
   const ticket = data?.ticket;
+  const statusBanner = ticket ? getTicketStatusBanner(ticket) : null;
   const displayNotice =
     notice ||
     (ticket && location.state?.joined
@@ -270,21 +272,16 @@ export default function MyQueuePage() {
                 <MapPin size={16} className="mt-0.5 shrink-0" />
                 {ticket.location}
               </p>
-              {ticket.queueStatus !== "open" && (
-                <p className="mt-4 rounded-lg bg-amber-50 p-3 text-sm text-amber-800">
-                  The department is currently {ticket.queueStatus}. Your ticket
-                  is still saved; please check with the department for service
-                  availability.
-                </p>
-              )}
-              {(ticket.status === "called" || ticket.status === "serving") && (
+              {statusBanner && (
                 <p
                   role="status"
-                  className="mt-4 rounded-lg bg-blue-50 p-3 text-sm font-medium text-blue-800"
+                  className={
+                    statusBanner.tone === "info"
+                      ? "mt-4 rounded-lg bg-blue-50 p-3 text-sm font-medium text-blue-800"
+                      : "mt-4 rounded-lg bg-amber-50 p-3 text-sm text-amber-800"
+                  }
                 >
-                  {ticket.status === "called"
-                    ? "Your number has been called. Please go to the department now."
-                    : "Your services are being handled by the department."}
+                  {statusBanner.message}
                 </p>
               )}
               {ticket.assignedStaffName && <p className="mt-3 text-sm text-slate-600">Serving staff: {ticket.assignedStaffName}</p>}
