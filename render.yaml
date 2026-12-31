@@ -1,0 +1,81 @@
+version: "1"
+
+envVarGroups:
+  - name: smart-queue-shared
+    envVars:
+      - key: MONGODB_URI
+        sync: false
+      - key: AI_LITE_API_KEY
+        generateValue: true
+
+services:
+  # 1. Super-lightweight AI & Vector service (Node.js, Free tier)
+  - type: web
+    name: smart-queue-ai
+    runtime: node
+    plan: free
+    rootDir: services/ai-lite
+    buildCommand: npm ci --omit=dev
+    startCommand: npm start
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: AI_LITE_AUTO_SEED
+        value: "true"
+      - fromGroup: smart-queue-shared
+
+  # 2. Backend Express + Socket.IO API (Node.js, Free tier)
+  - type: web
+    name: smart-queue-backend
+    runtime: node
+    plan: free
+    rootDir: backend
+    buildCommand: npm ci --omit=dev
+    startCommand: npm start
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - fromGroup: smart-queue-shared
+      - key: JWT_SECRET
+        generateValue: true
+      - key: AI_MODE
+        value: auto
+      - key: AI_VECTOR_URL
+        fromService:
+          type: web
+          name: smart-queue-ai
+          envVarKey: RENDER_EXTERNAL_URL
+      - key: AI_VECTOR_TIMEOUT_MS
+        value: "45000"
+      - key: AI_BILLING_TIER
+        value: free
+      - key: CLIENT_URL
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: GOOGLE_CLIENT_ID
+        sync: false
+      - key: GOOGLE_CLIENT_SECRET
+        sync: false
+      - key: GOOGLE_CALLBACK_URL
+        sync: false
+
+  # 3. Frontend React + Vite Static Site (Free tier)
+  - type: web
+    name: smart-queue-frontend
+    runtime: static
+    rootDir: frontend
+    buildCommand: npm ci && npm run build
+    staticPublishPath: dist
+    envVars:
+      - key: VITE_API_ORIGIN
+        fromService:
+          type: web
+          name: smart-queue-backend
+          envVarKey: RENDER_EXTERNAL_URL
+    routes:
+      - type: rewrite
+        source: /*
+        destination: /index.html

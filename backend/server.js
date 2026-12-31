@@ -15,24 +15,30 @@ const { admitDueAppointments } = require("./lib/appointmentQueue");
 dotenv.config({ path: path.join(__dirname, ".env"), quiet: true });
 
 const app = express();
+app.set("trust proxy", 1);
 const port = process.env.PORT || 5000;
 const mongoUri =
   process.env.MONGODB_URI ||
   "mongodb://127.0.0.1:27017/smart_queue";
+const normalizeOrigin = (value) => value?.trim().replace(/\/+$/, "");
 const allowedOrigins = [
   process.env.CLIENT_URL,
+  ...(process.env.ALLOWED_ORIGINS || "").split(","),
   "http://127.0.0.1:5173",
   "http://localhost:5173",
-].filter(Boolean);
+]
+  .map(normalizeOrigin)
+  .filter(Boolean);
 const isLocalDevOrigin = (origin) =>
   /^http:\/\/(127\.0\.0\.1|localhost):\d+$/.test(origin);
 
 app.use(
   cors({
     origin(origin, callback) {
+      const normalized = normalizeOrigin(origin);
       if (
         !origin ||
-        allowedOrigins.includes(origin) ||
+        allowedOrigins.includes(normalized) ||
         isLocalDevOrigin(origin)
       ) {
         callback(null, true);
@@ -90,7 +96,7 @@ mongoose
     setInterval(admit, 15000).unref();
     const server = createServer(app);
     attachQueueRealtime(server, {
-      isAllowedOrigin: (origin) => allowedOrigins.includes(origin) || isLocalDevOrigin(origin),
+      isAllowedOrigin: (origin) => allowedOrigins.includes(normalizeOrigin(origin)) || isLocalDevOrigin(origin),
     });
     server.listen(port, () => {
       console.log(`Server is running on port ${port}`);

@@ -6,6 +6,12 @@ const PRICES = {
     source: "https://ai.google.dev/gemini-api/docs/pricing", checkedAt: "2026-10-26" },
   "gemini-embedding-001": { input: 0.15, output: 0, cached: 0,
     source: "https://developers.googleblog.com/en/gemini-embedding-available-gemini-api/", checkedAt: "2026-10-26" },
+  "ai-lite-hash-v1": { input: 0, output: 0, cached: 0,
+    source: "local-ai-lite", checkedAt: "2026-10-26" },
+  "ai-lite-extractive-v1": { input: 0, output: 0, cached: 0,
+    source: "local-ai-lite", checkedAt: "2026-10-26" },
+  "ai-lite-rules-v1": { input: 0, output: 0, cached: 0,
+    source: "local-ai-lite", checkedAt: "2026-10-26" },
 };
 const count = value => Number.isSafeInteger(value) && value >= 0 ? value : null;
 

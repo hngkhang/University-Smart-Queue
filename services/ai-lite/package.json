@@ -1,0 +1,17 @@
+{
+  "name": "smart-queue-ai-lite",
+  "version": "1.0.0",
+  "description": "Super-lightweight vector store and fallback AI service for University Smart Queue (Render Free compatible)",
+  "main": "server.js",
+  "private": true,
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "scripts": {
+    "start": "node server.js",
+    "test": "node --test test/*.test.js"
+  },
+  "dependencies": {
+    "mongodb": "^6.16.0"
+  }
+}

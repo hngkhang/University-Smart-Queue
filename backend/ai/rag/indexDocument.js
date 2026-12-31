@@ -10,8 +10,9 @@ function prepareIndex({ markdown, sourceFile }) {
   if (!documentId || !version) throw new Error("Markdown must contain '- Mã tài liệu: ...' and '- Phiên bản: ...'.");
   const config = getAiConfig();
   const model = config.embeddingModel.replace(/^models\//, "");
+  const dimensions = config.embeddingDimensions;
   const revision = createHash("sha256").update(JSON.stringify({
-    markdown, sourceFile, model, dimensions: DIMENSIONS, taskType: "RETRIEVAL_DOCUMENT",
+    markdown, sourceFile, model, dimensions, taskType: "RETRIEVAL_DOCUMENT",
     chunkSize: config.chunkSize, overlap: config.chunkOverlap, pipelineVersion: 1,
   })).digest("hex");
   const chunks = prepareMarkdownDocument({ documentId, version, markdown }).map(chunk => ({
@@ -20,13 +21,14 @@ function prepareIndex({ markdown, sourceFile }) {
     metadata: { ...chunk.metadata, revision, sourceFile, embeddingModel: model, visibility: "public" },
   }));
   if (!chunks.length || chunks.length > 1000) throw new Error("Expected between 1 and 1000 chunks for this local ingestion command.");
-  return { documentId, version, revision, model, chunks };
+  return { documentId, version, revision, model, dimensions, chunks };
 }
 
 // All Gemini calls finish before replacing data. A failed embed preserves the old document.
 // CLI and admin uploads share a local lock; do not run writers from other machines.
 async function indexDocument({ prepared, collection, embedDocuments, log = () => {} }) {
-  if (collection.metadata?.embeddingModel !== prepared.model || collection.metadata?.embeddingDimensions !== DIMENSIONS) {
+  const dimensions = prepared.dimensions || getAiConfig().embeddingDimensions;
+  if (collection.metadata?.embeddingModel !== prepared.model || collection.metadata?.embeddingDimensions !== dimensions) {
     throw Object.assign(new Error("Collection embedding model/dimensions differ. Choose a new CHROMA_COLLECTION; existing data was not changed."), { code: "AI_INDEX_MISMATCH" });
   }
   const previous = await collection.get({ where: { documentId: prepared.documentId }, include: ["metadatas"] });
@@ -42,7 +44,7 @@ async function indexDocument({ prepared, collection, embedDocuments, log = () =>
       log(`Embedding ${start + 1}-${start + batch.length}/${prepared.chunks.length} ...`);
       const embedded = await embedDocuments(batch.map(chunk => chunk.text));
       if (embedded.length !== batch.length || embedded.some(vector => !Array.isArray(vector) ||
-        vector.length !== DIMENSIONS || vector.some(value => !Number.isFinite(value)))) {
+        vector.length !== dimensions || vector.some(value => !Number.isFinite(value)))) {
         throw new Error("Invalid embeddings; old document was kept.");
       }
       vectors.push(...embedded);
