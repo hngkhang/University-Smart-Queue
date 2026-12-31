@@ -81,6 +81,25 @@ async function hasOutstandingWork(departmentId) {
   return Boolean(ticket || appointment);
 }
 
+async function syncDepartmentQueue(departmentId, { isActive, wasActive }) {
+  if (!isActive) {
+    await Queue.updateMany({ department: departmentId }, { $set: { isOpen: false, isPaused: false } });
+    return;
+  }
+  const setFields = wasActive ? { isOpen: true } : { isOpen: true, isPaused: false };
+  const result = await Queue.updateMany({ department: departmentId }, { $set: setFields });
+  if (result.matchedCount === 0) {
+    await Queue.updateOne(
+      { department: departmentId },
+      {
+        $set: setFields,
+        $setOnInsert: wasActive ? { department: departmentId, isPaused: false } : { department: departmentId },
+      },
+      { upsert: true },
+    );
+  }
+}
+
 router.get("/", async (_req, res, next) => {
   try {
     const departments = await Department.find(activeFilter).sort({ name: 1 }).lean();
@@ -94,6 +113,8 @@ router.post("/", async (req, res, next) => {
     if (!input) return res.status(400).json({ message: "Check the department name, location, hours, services and booking settings." });
     if (await duplicateName(input.name)) return res.status(409).json({ message: "A department with this name already exists." });
     const department = await Department.create(input);
+    await Queue.create({ department: department._id, isOpen: department.isActive !== false, isPaused: false });
+    publishQueueUpdate();
     res.status(201).json({ department: present(department) });
   } catch (error) { next(error); }
 });
@@ -103,6 +124,8 @@ router.put("/:id", async (req, res, next) => {
     if (!mongoose.isObjectIdOrHexString(req.params.id)) return res.status(400).json({ message: "Invalid department." });
     const input = parseDepartment(req.body);
     if (!input) return res.status(400).json({ message: "Check the department name, location, hours, services and booking settings." });
+    const existing = await Department.findOne({ _id: req.params.id, ...activeFilter }).select("isActive").lean();
+    if (!existing) return res.status(404).json({ message: "Department not found." });
     if (await duplicateName(input.name, req.params.id)) return res.status(409).json({ message: "A department with this name already exists." });
     if (!input.isActive && await hasOutstandingWork(req.params.id)) return res.status(409).json({
       message: "This department has active tickets or future appointments. Resolve them before making it inactive.",
@@ -110,7 +133,10 @@ router.put("/:id", async (req, res, next) => {
     const department = await Department.findOneAndUpdate({ _id: req.params.id, ...activeFilter },
       { $set: input }, { returnDocument: "after", runValidators: true }).lean();
     if (!department) return res.status(404).json({ message: "Department not found." });
-    if (!department.isActive) await Queue.updateMany({ department: department._id }, { $set: { isOpen: false, isPaused: false } });
+    await syncDepartmentQueue(department._id, {
+      isActive: department.isActive !== false,
+      wasActive: existing.isActive !== false,
+    });
     publishQueueUpdate();
     res.json({ department: present(department) });
   } catch (error) { next(error); }
