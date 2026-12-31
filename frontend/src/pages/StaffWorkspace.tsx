@@ -271,8 +271,12 @@ function Workspace({ user, preview }: { user: SessionUser; preview: boolean }) {
   const completed = history.filter(
     (visit) => visit.status === "completed",
   ).length;
-  const isChecked = (name: string) =>
-    checklistTicket === current?.id && checked.includes(name);
+  const checkedItems = demo
+    ? checklistTicket === current?.id
+      ? checked
+      : []
+    : current?.checkedServices || [];
+  const isChecked = (name: string) => checkedItems.includes(name);
   function startDemo() {
     const time = Date.now();
     setNow(time);
@@ -591,7 +595,7 @@ function Workspace({ user, preview }: { user: SessionUser; preview: boolean }) {
                   <p>Last 50 completed, cancelled and missed visits in your office.</p>
                 </div>
                 <span className="sw-count">
-                  {ready ? history.length : "—"} visits
+                  {ready ? visibleHistory.length : "—"} visits
                 </span>
               </div>
               <div className="sw-history-tools">
@@ -679,7 +683,7 @@ function Workspace({ user, preview }: { user: SessionUser; preview: boolean }) {
                     <div className="sw-section-title">
                       <h2>Office queue</h2>
                       <span className="sw-count">
-                        {ready ? waiting.length : "—"}
+                        {ready ? visibleWaiting.length : "—"}
                       </span>
                     </div>
                     <p>Next in line, across all services.</p>
@@ -697,6 +701,18 @@ function Workspace({ user, preview }: { user: SessionUser; preview: boolean }) {
                     onChange={(event) => setQuery(event.target.value)}
                   />
                 </label>
+                {waiting[0] &&
+                  !visibleWaiting.some((visit) => visit.id === waiting[0].id) && (
+                    <div className="sw-next-hidden" role="status">
+                      <small>NEXT</small>
+                      <span>
+                        <strong>{waiting[0].reference}</strong> ({waiting[0].name}) is next in line (hidden by search).
+                      </span>
+                      <button type="button" onClick={() => setQuery("")}>
+                        Show all
+                      </button>
+                    </div>
+                  )}
                 <div className="sw-list-caption">
                   <span>STUDENT / SERVICE</span>
                   <span>WAITING</span>
@@ -859,18 +875,19 @@ function Workspace({ user, preview }: { user: SessionUser; preview: boolean }) {
                           <input
                             type="checkbox"
                             checked={isChecked(service.name)}
-                            disabled={current.status !== "serving"}
+                            disabled={current.status !== "serving" || actionsDisabled}
                             onChange={() => {
-                              const items =
-                                checklistTicket === current.id ? checked : [];
-                              setChecklistTicket(current.id);
-                              setChecked(
-                                items.includes(service.name)
-                                  ? items.filter(
-                                      (name) => name !== service.name,
-                                    )
-                                  : [...items, service.name],
-                              );
+                              const next = checkedItems.includes(service.name)
+                                ? checkedItems.filter(
+                                    (name) => name !== service.name,
+                                  )
+                                : [...checkedItems, service.name];
+                              if (demo) {
+                                setChecklistTicket(current.id);
+                                setChecked(next);
+                              } else {
+                                live.updateChecklist(current.id, next);
+                              }
                             }}
                           />
                           <span>{service.name}</span>
@@ -1072,6 +1089,13 @@ function Workspace({ user, preview }: { user: SessionUser; preview: boolean }) {
         <Dialog title={`Cancel ${confirmCancel.reference}?`} onClose={() => setConfirmCancel(null)}>
           <div className="sw-dialog-body">
             <p>This ticket will leave the queue and be saved as cancelled in the student's history.</p>
+            {confirmCancel.appointmentReference && (
+              <p className="sw-dialog-warning">
+                This ticket came from a booked appointment
+                {confirmCancel.appointmentStartsAt ? ` at ${clockTime(confirmCancel.appointmentStartsAt)}` : ""}.
+                Cancelling it also cancels that appointment and releases the reserved time slot.
+              </p>
+            )}
             <div className="sw-dialog-actions">
               <button className="sw-button secondary" onClick={() => setConfirmCancel(null)}>Keep ticket</button>
               <button className="sw-button destructive" disabled={actionsDisabled} onClick={() => { void live.act("cancel", confirmCancel.id); setConfirmCancel(null); }}>Cancel ticket</button>

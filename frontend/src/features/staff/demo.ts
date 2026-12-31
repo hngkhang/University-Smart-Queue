@@ -8,6 +8,7 @@ export interface StaffVisit {
   name: string;
   studentId: string;
   services: { name: string; duration: number | null }[];
+  checkedServices?: string[];
   notes: string;
   joinedAt: number;
   status: VisitStatus;

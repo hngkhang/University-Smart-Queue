@@ -30,7 +30,7 @@ export interface Appointment {
   endsAt: string;
   notes: string;
   status: "confirmed" | "cancelled";
-  cancellationReason?: "end_of_day" | null;
+  cancellationReason?: "end_of_day" | "no_show" | null;
   serviceStatus?: QueueTicket["status"] | null;
   queueReference?: string | null;
   queueAdmissionBlocked?: boolean;

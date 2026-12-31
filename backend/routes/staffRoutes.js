@@ -35,6 +35,7 @@ const visit = (ticket) => ({
   name: ticket.student?.fullName || "Student unavailable",
   studentId: ticket.student?.studentID || "—",
   services: ticket.services.map((service) => ({ name: service.name, duration: service.estimatedDuration })),
+  checkedServices: Array.isArray(ticket.checkedServices) ? ticket.checkedServices : [],
   notes: ticket.notes,
   joinedAt: new Date(ticket.createdAt).getTime(),
   status: ticket.status,
@@ -89,6 +90,46 @@ router.post("/queue/call", async (req, res) => {
   res.json({ message: `Q-${String(ticket.number).padStart(3, "0")} has been called.` });
 });
 
+router.patch("/tickets/:id/checklist", async (req, res) => {
+  const checkedServices = req.body?.checkedServices;
+  if (
+    !mongoose.isObjectIdOrHexString(req.params.id) ||
+    !Array.isArray(checkedServices) ||
+    checkedServices.some((name) => typeof name !== "string")
+  ) {
+    return res.status(400).json({ message: "Invalid checklist update." });
+  }
+  const unique = [...new Set(checkedServices)];
+  const existing = await Ticket.findOne({
+    _id: req.params.id,
+    department: req.department._id,
+    assignedStaff: req.user._id,
+    status: "serving",
+  }).select("services").lean();
+  if (!existing) {
+    return res.status(409).json({ message: "This visit changed or belongs to another staff member. Refresh your queue." });
+  }
+  const allowed = new Set((existing.services || []).map((service) => service.name));
+  if (unique.some((name) => !allowed.has(name))) {
+    return res.status(400).json({ message: "Checklist items must belong to this visit's requested services." });
+  }
+  const ticket = await Ticket.findOneAndUpdate(
+    {
+      _id: req.params.id,
+      department: req.department._id,
+      assignedStaff: req.user._id,
+      status: "serving",
+    },
+    { $set: { checkedServices: unique } },
+    { returnDocument: "after" },
+  ).lean();
+  if (!ticket) {
+    return res.status(409).json({ message: "This visit changed or belongs to another staff member. Refresh your queue." });
+  }
+  publishQueueUpdate();
+  res.json({ checkedServices: ticket.checkedServices || [] });
+});
+
 const transitions = {
   start: { from: ["called"], status: "serving", timestamp: "startedAt" },
   complete: { from: ["serving"], status: "completed", timestamp: "completedAt" },
@@ -112,9 +153,16 @@ router.patch("/tickets/:id/:action", async (req, res) => {
     ...(req.params.action === "recall" ? {} : { $push: { statusHistory: { status: transition.status, at: now, actor: req.user._id } } }),
   }, { returnDocument: "after" }).lean();
   if (!ticket) return res.status(409).json({ message: "This visit changed or belongs to another staff member. Refresh your queue." });
-  if (ticket.appointment && req.params.action === "cancel") {
-    await Appointment.updateOne({ _id: ticket.appointment, status: "confirmed" },
-      { $set: { status: "cancelled", cancelledAt: now } });
+  // A no-show ends the booking just like a cancellation: leaving it confirmed would
+  // keep its reserved minutes locked by the unique index in models/Appointment.js.
+  if (ticket.appointment && ["cancel", "no_show"].includes(req.params.action)) {
+    await Appointment.updateOne({ _id: ticket.appointment, status: "confirmed" }, {
+      $set: {
+        status: "cancelled",
+        cancelledAt: now,
+        ...(req.params.action === "no_show" ? { cancellationReason: "no_show" } : {}),
+      },
+    });
   }
   publishQueueUpdate();
   res.json({ message: req.params.action === "recall" ? "Student called again." : "Visit status updated." });

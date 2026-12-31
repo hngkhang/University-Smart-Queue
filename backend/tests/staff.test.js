@@ -354,6 +354,25 @@ test("student cancellation releases an admitted appointment and cannot affect an
   assert.equal(await admitDueAppointments(), 0);
 });
 
+test("marking an admitted appointment no-show releases the appointment", async () => {
+  const owner = await account("student");
+  const appointment = await scheduledFor(owner);
+  await admitDueAppointments();
+  const ticket = await Ticket.findOne({ appointment: appointment._id });
+  assert.equal(ticket.status, "waiting");
+
+  assert.equal((await call()).status, 200);
+  assert.equal((await act(ticket._id, "no_show")).status, 200);
+
+  assert.equal((await Ticket.findById(ticket._id)).status, "no_show");
+  const saved = await Appointment.findById(appointment._id);
+  assert.equal(saved.status, "cancelled");
+  assert.equal(saved.cancellationReason, "no_show");
+  assert.ok(saved.cancelledAt);
+  // The reserved minutes must be free again for a new booking.
+  assert.equal(await admitDueAppointments(), 0);
+});
+
 test("a called appointment cannot be cancelled by the student; staff may finish or cancel it", async () => {
   const owner = await account("student");
   const appointment = await scheduledFor(owner);
@@ -403,4 +422,66 @@ test("an active walk-in ticket delays appointment admission until the ticket is 
   assert.equal((await request(`/queue/${walkIn.data.ticket._id}/cancel`, owner.token, "PATCH")).status, 200);
   assert.equal(await admitDueAppointments(), 1);
   assert.equal((await request("/queue/mine", owner.token)).data.ticket.appointmentReference, `APT-${appointment._id}`);
+});
+
+test("service checklist progress persists across reloads and enforces serving status, ownership and valid services", async () => {
+  await Department.updateOne(
+    { _id: office._id },
+    {
+      $set: {
+        services: [
+          { name: "Transcript", estimatedDuration: 10 },
+          { name: "Policy Support", estimatedDuration: 15 },
+          { name: "Profile Update", estimatedDuration: 5 },
+        ],
+      },
+    },
+  );
+  const student = await account("student");
+  const joined = await request("/queue", student.token, "POST", {
+    departmentId: office.id,
+    services: ["Transcript", "Policy Support", "Profile Update"],
+  });
+  assert.equal(joined.status, 201);
+  const id = joined.data.ticket._id;
+
+  // Cannot update checklist while waiting or called.
+  assert.equal((await request(`/staff/tickets/${id}/checklist`, staff.token, "PATCH", { checkedServices: ["Transcript"] })).status, 409);
+  assert.equal((await call()).status, 200);
+  assert.equal((await request(`/staff/tickets/${id}/checklist`, staff.token, "PATCH", { checkedServices: ["Transcript"] })).status, 409);
+
+  // Start service -> checklist defaults to empty and can be updated.
+  assert.equal((await act(id, "start")).status, 200);
+  let workspace = (await request("/staff/queue", staff.token)).data;
+  assert.deepEqual(workspace.current.checkedServices, []);
+
+  // Rejects invalid payloads, unknown services, and non-owners.
+  assert.equal((await request(`/staff/tickets/${id}/checklist`, staff.token, "PATCH", { checkedServices: "Transcript" })).status, 400);
+  assert.equal((await request(`/staff/tickets/${id}/checklist`, staff.token, "PATCH", { checkedServices: [123] })).status, 400);
+  assert.equal((await request(`/staff/tickets/${id}/checklist`, staff.token, "PATCH", { checkedServices: ["Unknown Service"] })).status, 400);
+  assert.equal((await request(`/staff/tickets/${id}/checklist`, colleague.token, "PATCH", { checkedServices: ["Transcript"] })).status, 409);
+  assert.equal((await request(`/staff/tickets/${id}/checklist`, outsider.token, "PATCH", { checkedServices: ["Transcript"] })).status, 409);
+
+  // Save 2 of 3 checked services (with duplicate deduplicated) and verify reload via GET /staff/queue.
+  const saved = await request(`/staff/tickets/${id}/checklist`, staff.token, "PATCH", {
+    checkedServices: ["Transcript", "Profile Update", "Transcript"],
+  });
+  assert.equal(saved.status, 200);
+  assert.deepEqual(saved.data.checkedServices, ["Transcript", "Profile Update"]);
+
+  workspace = (await request("/staff/queue", staff.token)).data;
+  assert.deepEqual(workspace.current.checkedServices, ["Transcript", "Profile Update"]);
+
+  // Uncheck one service and verify reload again.
+  const unchecked = await request(`/staff/tickets/${id}/checklist`, staff.token, "PATCH", {
+    checkedServices: ["Profile Update"],
+  });
+  assert.equal(unchecked.status, 200);
+  assert.deepEqual(unchecked.data.checkedServices, ["Profile Update"]);
+  workspace = (await request("/staff/queue", staff.token)).data;
+  assert.deepEqual(workspace.current.checkedServices, ["Profile Update"]);
+
+  // Cannot update checklist after completing visit.
+  assert.equal((await act(id, "complete")).status, 200);
+  assert.equal((await request(`/staff/tickets/${id}/checklist`, staff.token, "PATCH", { checkedServices: [] })).status, 409);
 });
