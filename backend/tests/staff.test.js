@@ -354,6 +354,25 @@ test("student cancellation releases an admitted appointment and cannot affect an
   assert.equal(await admitDueAppointments(), 0);
 });
 
+test("marking an admitted appointment no-show releases the appointment", async () => {
+  const owner = await account("student");
+  const appointment = await scheduledFor(owner);
+  await admitDueAppointments();
+  const ticket = await Ticket.findOne({ appointment: appointment._id });
+  assert.equal(ticket.status, "waiting");
+
+  assert.equal((await call()).status, 200);
+  assert.equal((await act(ticket._id, "no_show")).status, 200);
+
+  assert.equal((await Ticket.findById(ticket._id)).status, "no_show");
+  const saved = await Appointment.findById(appointment._id);
+  assert.equal(saved.status, "cancelled");
+  assert.equal(saved.cancellationReason, "no_show");
+  assert.ok(saved.cancelledAt);
+  // The reserved minutes must be free again for a new booking.
+  assert.equal(await admitDueAppointments(), 0);
+});
+
 test("a called appointment cannot be cancelled by the student; staff may finish or cancel it", async () => {
   const owner = await account("student");
   const appointment = await scheduledFor(owner);
