@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { fetchStaffQueue, updateStaffQueue } from "../../services/staff";
+import { fetchStaffQueue, updateStaffQueue, updateTicketChecklist } from "../../services/staff";
 import type { StaffAction, StaffQueue } from "../../services/staff";
 import { subscribeQueueUpdates } from "../../services/queueRealtime";
 import type { RealtimeStatus } from "../../services/queueRealtime";
@@ -13,6 +13,8 @@ export function useStaffQueue(enabled: boolean) {
   const [realtimeStatus, setRealtimeStatus] = useState<RealtimeStatus>("connecting");
   const drainUpdates = useRef<() => void>(() => {});
   const lock = useRef(false);
+  const savingChecklist = useRef(false);
+  const pendingChecklist = useRef<{ id: string; checkedServices: string[] } | null>(null);
   const revision = useRef(0);
   const epoch = useRef(0);
 
@@ -22,7 +24,7 @@ export function useStaffQueue(enabled: boolean) {
     let queued = false;
     async function load() {
       if (!enabled || generation !== epoch.current) return;
-      if (pending || lock.current) { queued = true; return; }
+      if (pending || lock.current || savingChecklist.current) { queued = true; return; }
       pending = true;
       queued = false;
       const version = revision.current;
@@ -37,7 +39,7 @@ export function useStaffQueue(enabled: boolean) {
           setError(reason instanceof Error ? reason.message : "Unable to load the queue.");
       } finally {
         pending = false;
-        if (queued && generation === epoch.current && !lock.current) void load();
+        if (queued && generation === epoch.current && !lock.current && !savingChecklist.current) void load();
       }
     }
     drainUpdates.current = () => { if (queued) void load(); };
@@ -54,8 +56,59 @@ export function useStaffQueue(enabled: boolean) {
     };
   }, [enabled, retry]);
 
+  async function flushChecklist(generation: number) {
+    if (savingChecklist.current) return;
+    savingChecklist.current = true;
+    try {
+      while (pendingChecklist.current && generation === epoch.current && !lock.current) {
+        const target = pendingChecklist.current;
+        pendingChecklist.current = null;
+        try {
+          const saved = await updateTicketChecklist(target.id, target.checkedServices);
+          if (generation === epoch.current && !pendingChecklist.current && !lock.current) {
+            setData((prev) =>
+              prev && prev.current?.id === target.id
+                ? { ...prev, current: { ...prev.current, checkedServices: saved.checkedServices } }
+                : prev,
+            );
+            setError("");
+          }
+        } catch (reason) {
+          if (generation === epoch.current && !lock.current) {
+            setError(reason instanceof Error ? reason.message : "Unable to save checklist.");
+            try {
+              const result = await fetchStaffQueue();
+              if (generation === epoch.current && !lock.current) setData(result);
+            } catch {
+              // Keep the save error visible; staff can refresh manually.
+            }
+          }
+          pendingChecklist.current = null;
+          break;
+        }
+      }
+    } finally {
+      savingChecklist.current = false;
+      if (generation === epoch.current && !lock.current) drainUpdates.current();
+    }
+  }
+
+  function updateChecklist(id: string, checkedServices: string[]) {
+    if (!enabled || lock.current) return;
+    const generation = epoch.current;
+    revision.current++;
+    setData((prev) =>
+      prev && prev.current?.id === id
+        ? { ...prev, current: { ...prev.current, checkedServices } }
+        : prev,
+    );
+    pendingChecklist.current = { id, checkedServices };
+    void flushChecklist(generation);
+  }
+
   async function act(action: StaffAction, id?: string) {
     if (!enabled || lock.current) return false;
+    pendingChecklist.current = null;
     lock.current = true;
     revision.current++;
     const generation = epoch.current;
@@ -84,5 +137,5 @@ export function useStaffQueue(enabled: boolean) {
     }
     return !failure;
   }
-  return { data, error, notice, busy, realtimeStatus, act, refresh: () => setRetry((value) => value + 1) };
+  return { data, error, notice, busy, realtimeStatus, act, updateChecklist, refresh: () => setRetry((value) => value + 1) };
 }

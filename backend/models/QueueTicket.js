@@ -24,6 +24,7 @@ const ticketSchema = new mongoose.Schema(
         estimatedDuration: { type: Number, default: null },
       },
     ],
+    checkedServices: { type: [String], default: [] },
     estimatedServiceTime: { type: Number, default: null },
     notes: { type: String, default: "", maxlength: 1000 },
     status: {
